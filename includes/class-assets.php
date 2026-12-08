@@ -36,8 +36,18 @@ class UCU_Collegium_Assets {
     }
 
     public static function enqueue_admin( string $hook ): void {
-        if ( false !== strpos( $hook, 'ucu-collegium-booking' ) ) {
-            wp_enqueue_style( 'ucu-collegium-booking-admin', UCU_COLLEGIUM_BOOKING_URL . 'assets/admin.css', array(), UCU_COLLEGIUM_BOOKING_VERSION );
+        if ( false === strpos( $hook, 'ucu-collegium-booking' ) ) {
+            return;
         }
+        wp_enqueue_style( 'ucu-collegium-booking-admin', UCU_COLLEGIUM_BOOKING_URL . 'assets/admin.css', array(), UCU_COLLEGIUM_BOOKING_VERSION );
+        wp_enqueue_script( 'ucu-collegium-booking-admin', UCU_COLLEGIUM_BOOKING_URL . 'assets/admin.js', array(), UCU_COLLEGIUM_BOOKING_VERSION, true );
+        wp_localize_script(
+            'ucu-collegium-booking-admin',
+            'ucuCollegiumAdmin',
+            array(
+                'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+                'nonce'   => wp_create_nonce( 'ucu_collegium_admin' ),
+            )
+        );
     }
 }

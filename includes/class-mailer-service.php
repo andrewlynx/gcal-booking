@@ -6,7 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 class UCU_Collegium_Mailer_Service {
     public function send_user_confirmation( int $booking_id ): bool {
         $booking = ( new UCU_Collegium_Booking_Service() )->get_booking( $booking_id );
-        if ( ! $booking || empty( $booking['meet_link'] ) ) {
+        // Посилання на Meet може бути відсутнім (режим «без Meet») — лист усе одно надсилаємо.
+        if ( ! $booking || empty( $booking['slot_id'] ) ) {
             return false;
         }
         $slot = ( new UCU_Collegium_Slot_Service() )->get_slot( (int) $booking['slot_id'] );

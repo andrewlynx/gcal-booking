@@ -66,9 +66,19 @@
                     $select.append($('<option>', { value: '', text: 'Немає доступних слотів' }));
                     return;
                 }
+                // Групуємо слоти за датою, щоб у довгому списку було легше знайти потрібний день.
+                var groups = {};
+                var order = [];
                 res.data.slots.forEach(function (slot) {
-                    $select.append($('<option>', { value: slot.id, text: slot.label + ' (' + slot.available + ' місць)' }));
+                    var key = slot.date || '';
+                    if (!groups[key]) {
+                        groups[key] = $('<optgroup>', { label: slot.dateLabel || slot.date || '' });
+                        order.push(key);
+                    }
+                    var text = (slot.time || slot.label) + (slot.available > 1 ? ' (' + slot.available + ' місць)' : '');
+                    groups[key].append($('<option>', { value: slot.id, text: text }));
                 });
+                order.forEach(function (key) { $select.append(groups[key]); });
             })
             .fail(function () {
                 $select.empty().append($('<option>', { value: '', text: 'Не вдалося завантажити слоти' }));
@@ -258,6 +268,18 @@
         setTimeout(applyConditions, 50);
     }
 
+    // Поле приховане умовою (саме поле або будь-який його батьківський блок у межах кроку).
+    function isHiddenField($el) {
+        var $field = $el.closest('[data-field-key]');
+        if (!$field.length) $field = $el;
+        if ($field.css('display') === 'none') return true;
+        var hidden = false;
+        $field.parentsUntil('[data-panel]').each(function () {
+            if ($(this).css('display') === 'none') { hidden = true; return false; }
+        });
+        return hidden;
+    }
+
     function validateCurrentStep() {
         var $panel = $('[data-ucu-booking-form] [data-panel="' + currentStep + '"]');
         var isValid = true;
@@ -265,9 +287,11 @@
         $panel.find('[data-field-error]').text('');
 
         // Text/email/tel/textarea inputs
-        $panel.find('input[required]:not([type="radio"]):not([type="checkbox"]):not([data-date-hidden]):not([style*="display:none"]):not(:disabled), select[required]:not(:disabled), textarea[required]:not(:disabled)').each(function () {
+        // Приховані умовні поля пропускаємо. Перевіряємо саме видимість, а не текст атрибута style:
+        // jQuery ховає поле як "display: none" (з пробілом), і стара перевірка [style*="display:none"] його не бачила.
+        $panel.find('input[required]:not([type="radio"]):not([type="checkbox"]):not([data-date-hidden]):not(:disabled), select[required]:not(:disabled), textarea[required]:not(:disabled)').each(function () {
             var $el  = $(this);
-            if ($el.closest('[style*="display:none"]').length) return;
+            if (isHiddenField($el)) return;
             var val  = $el.val() ? $el.val().trim() : '';
             var type = $el.attr('type');
             var $err = $el.closest('[data-field-key]').find('[data-field-error]');
@@ -286,6 +310,7 @@
 
         // Date hidden fields
         $panel.find('[data-date-hidden][required]').each(function () {
+            if (isHiddenField($(this))) return;
             if (!$(this).val()) {
                 $(this).closest('[data-field-key]').find('.ucu-date-part').addClass('ucu-invalid');
                 $(this).closest('[data-field-key]').find('[data-field-error]').text('Оберіть дату народження.');
@@ -296,8 +321,8 @@
         // Radio groups
         $panel.find('[data-required="1"]').each(function () {
             var $field = $(this);
-            if ($field.closest('[style*="display:none"]').length) return;
-            var $radios = $field.find('input[type="radio"]');
+            if (isHiddenField($field)) return;
+            var $radios = $field.find('input[type="radio"]:not(:disabled)');
             if (!$radios.length) return;
             if ($field.find('input[type="radio"]:checked').length === 0) {
                 $field.find('[data-field-error]').text('Оберіть один з варіантів.');

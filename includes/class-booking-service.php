@@ -23,7 +23,7 @@ class UCU_Collegium_Booking_Service {
             return array( 'ok' => false, 'message' => 'Перевірте заповнення форми.', 'errors' => $errors );
         }
 
-        $photo_id = $this->handle_photo_upload( $files );
+        $photo_id = $this->handle_photo_upload( $files, $form_data );
         if ( is_wp_error( $photo_id ) ) {
             return array( 'ok' => false, 'message' => $photo_id->get_error_message(), 'errors' => array( 'photo' => $photo_id->get_error_message() ) );
         }
@@ -131,6 +131,7 @@ class UCU_Collegium_Booking_Service {
         );
     }
 
+    /** Зворотна сумісність з 1.x: ручне встановлення балів (використовується лише якщо оцінок ще немає). */
     public function update_scores( int $booking_id, float $manual_score, float $interview_score ): bool {
         global $wpdb;
         $booking = $this->get_booking( $booking_id );
@@ -148,25 +149,34 @@ class UCU_Collegium_Booking_Service {
     public function move_to_slot( int $booking_id, int $new_slot_id ): bool {
         global $wpdb;
         $booking = $this->get_booking( $booking_id );
-        if ( ! $booking ) {
+        if ( ! $booking || ! $new_slot_id || (int) $booking['slot_id'] === $new_slot_id ) {
             return false;
         }
         $slot_service = new UCU_Collegium_Slot_Service();
         if ( ! $slot_service->atomic_book( $new_slot_id ) ) {
             return false;
         }
-        if ( ! empty( $booking['slot_id'] ) ) {
+        if ( ! empty( $booking['slot_id'] ) && ! in_array( $booking['status'], array( 'cancelled', 'replaced', 'blocked_by_answer' ), true ) ) {
             $slot_service->decrement_booked_count( (int) $booking['slot_id'] );
         }
         $updated = false !== $wpdb->update(
             UCU_Collegium_Activator::bookings_table(),
-            array( 'slot_id' => $new_slot_id, 'status' => 'pending_calendar_update', 'error_message' => 'Заявку перенесено. Оновіть Google Calendar/Meet вручну або через Retry Calendar.', 'updated_at' => current_time( 'mysql' ) ),
+            array( 'slot_id' => $new_slot_id, 'updated_at' => current_time( 'mysql' ) ),
             array( 'id' => $booking_id )
         );
         if ( ! $updated ) {
             $slot_service->decrement_booked_count( $new_slot_id );
+            return false;
         }
-        return $updated;
+
+        // Переносимо подію в календарі (новий час і нові відповідальні отримають оновлення від Google).
+        $sync = ( new UCU_Collegium_Google_Calendar_Service() )->sync_event_for_booking( $booking_id );
+        $this->store_calendar_result( $booking_id, $sync, false );
+        if ( empty( $sync['error'] ) && 'email_sent' === $booking['status'] ) {
+            ( new UCU_Collegium_Mailer_Service() )->send_user_confirmation( $booking_id );
+        }
+        ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( $booking_id );
+        return true;
     }
 
     public function cancel( int $booking_id ): bool {
@@ -178,53 +188,103 @@ class UCU_Collegium_Booking_Service {
         if ( ! empty( $booking['slot_id'] ) && ! in_array( $booking['status'], array( 'cancelled', 'replaced', 'blocked_by_answer' ), true ) ) {
             ( new UCU_Collegium_Slot_Service() )->decrement_booked_count( (int) $booking['slot_id'] );
         }
-        return false !== $wpdb->update( UCU_Collegium_Activator::bookings_table(), array( 'status' => 'cancelled', 'is_current' => 0, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $booking_id ) );
+        $error = '';
+        if ( ! empty( $booking['calendar_event_id'] ) && UCU_Collegium_Settings::is_on( 'delete_event_on_cancel' ) ) {
+            $deleted = ( new UCU_Collegium_Google_Calendar_Service() )->delete_event_for_booking( $booking_id );
+            $error   = ! empty( $deleted['error'] ) ? 'Подію в календарі не видалено: ' . $deleted['error'] : '';
+        }
+        $ok = false !== $wpdb->update( UCU_Collegium_Activator::bookings_table(), array( 'status' => 'cancelled', 'is_current' => 0, 'error_message' => $error, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $booking_id ) );
+        ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( $booking_id );
+        return $ok;
     }
 
+    /**
+     * Календар → листи → Google Sheets. Повторний виклик не дублює подію: наявна подія оновлюється.
+     */
     public function run_integrations( int $booking_id ): void {
-        $calendar = new UCU_Collegium_Google_Calendar_Service();
-        $result   = $calendar->create_event_for_booking( $booking_id );
-        if ( empty( $result['calendar_event_id'] ) ) {
-            $this->update_status( $booking_id, 'failed_calendar', $result['error'] ?? 'Google Calendar не створено.' );
-            return;
+        $result = ( new UCU_Collegium_Google_Calendar_Service() )->sync_event_for_booking( $booking_id );
+        if ( $this->store_calendar_result( $booking_id, $result, true ) ) {
+            $mailer = new UCU_Collegium_Mailer_Service();
+            if ( $mailer->send_user_confirmation( $booking_id ) ) {
+                $mailer->send_admin_notification( $booking_id );
+                $booking_after_sync = $this->get_booking( $booking_id );
+                $this->update_status( $booking_id, 'email_sent', $booking_after_sync['error_message'] ?? '' );
+            } else {
+                $this->update_status( $booking_id, 'failed_email', 'Не вдалося надіслати лист вступнику.' );
+            }
         }
+        ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( $booking_id );
+    }
 
+    /** Лише оновити подію в календарі (без повторних листів) — для вже підтверджених заявок. */
+    public function resync_calendar( int $booking_id ): bool {
+        $booking = $this->get_booking( $booking_id );
+        if ( ! $booking ) {
+            return false;
+        }
+        if ( ! in_array( $booking['status'], array( 'email_sent', 'calendar_created' ), true ) ) {
+            $this->run_integrations( $booking_id );
+            return true;
+        }
+        $result = ( new UCU_Collegium_Google_Calendar_Service() )->sync_event_for_booking( $booking_id );
+        $ok     = $this->store_calendar_result( $booking_id, $result, false );
+        ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( $booking_id );
+        return $ok;
+    }
+
+    /**
+     * Зберігає результат синхронізації з календарем.
+     *
+     * @param bool $set_status true — виставити calendar_created / failed_calendar (перший запуск інтеграцій).
+     */
+    public function store_calendar_result( int $booking_id, array $result, bool $set_status ): bool {
         global $wpdb;
-        $wpdb->update(
-            UCU_Collegium_Activator::bookings_table(),
-            array( 'calendar_event_id' => $result['calendar_event_id'], 'meet_link' => $result['meet_link'], 'status' => 'calendar_created', 'error_message' => '', 'updated_at' => current_time( 'mysql' ) ),
-            array( 'id' => $booking_id )
+        if ( empty( $result['calendar_event_id'] ) ) {
+            $message = $result['error'] ?? 'Google Calendar не створено.';
+            if ( $set_status ) {
+                $this->update_status( $booking_id, 'failed_calendar', $message );
+            } else {
+                $wpdb->update( UCU_Collegium_Activator::bookings_table(), array( 'error_message' => 'Calendar: ' . $message, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $booking_id ) );
+            }
+            return false;
+        }
+        $data = array(
+            'calendar_event_id' => $result['calendar_event_id'],
+            'meet_link'         => $result['meet_link'] ?? '',
+            'error_message'     => '',
+            'updated_at'        => current_time( 'mysql' ),
         );
-
-        $sheet_row_id = ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( $booking_id );
-        if ( null !== $sheet_row_id ) {
-            $wpdb->update( UCU_Collegium_Activator::bookings_table(), array( 'sheet_row_id' => $sheet_row_id, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $booking_id ) );
+        if ( $set_status ) {
+            $data['status'] = 'calendar_created';
+        } else {
+            $booking = $this->get_booking( $booking_id );
+            if ( $booking && in_array( $booking['status'], array( 'failed_calendar', 'pending_calendar', 'pending_calendar_update' ), true ) ) {
+                $data['status'] = 'calendar_created';
+            }
         }
-
-        $mailer = new UCU_Collegium_Mailer_Service();
-        if ( ! $mailer->send_user_confirmation( $booking_id ) ) {
-            $this->update_status( $booking_id, 'failed_email', 'Не вдалося надіслати лист вступнику.' );
-            return;
-        }
-        $mailer->send_admin_notification( $booking_id );
-        $booking_after_sync = $this->get_booking( $booking_id );
-        $this->update_status( $booking_id, 'email_sent', $booking_after_sync['error_message'] ?? '' );
+        $wpdb->update( UCU_Collegium_Activator::bookings_table(), $data, array( 'id' => $booking_id ) );
+        return true;
     }
 
     private function replace_previous_current( string $email ): void {
         global $wpdb;
         $previous = $wpdb->get_results(
             $wpdb->prepare(
-                'SELECT id, slot_id, status FROM ' . UCU_Collegium_Activator::bookings_table() . ' WHERE email = %s AND is_current = 1',
+                'SELECT id, slot_id, status, calendar_event_id FROM ' . UCU_Collegium_Activator::bookings_table() . ' WHERE email = %s AND is_current = 1',
                 sanitize_email( $email )
             ),
             ARRAY_A
         );
 
         $slot_service = new UCU_Collegium_Slot_Service();
+        $calendar     = new UCU_Collegium_Google_Calendar_Service();
         foreach ( $previous as $booking ) {
             if ( ! empty( $booking['slot_id'] ) && ! in_array( $booking['status'], array( 'cancelled', 'replaced', 'blocked_by_answer' ), true ) ) {
                 $slot_service->decrement_booked_count( (int) $booking['slot_id'] );
+            }
+            // Повторна анкета з тим самим email замінює попередню — стару подію прибираємо з календаря.
+            if ( ! empty( $booking['calendar_event_id'] ) && UCU_Collegium_Settings::is_on( 'delete_event_on_cancel' ) ) {
+                $calendar->delete_event_for_booking( (int) $booking['id'] );
             }
         }
 
@@ -233,9 +293,94 @@ class UCU_Collegium_Booking_Service {
             array( 'status' => 'replaced', 'is_current' => 0, 'updated_at' => current_time( 'mysql' ) ),
             array( 'email' => sanitize_email( $email ), 'is_current' => 1 )
         );
+
+        foreach ( $previous as $booking ) {
+            ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( (int) $booking['id'] );
+        }
     }
 
-    private function handle_photo_upload( array $files ) {
+    /**
+     * Вибірка заявок для адмінки / звіту / експорту.
+     *
+     * @param array $filters status, slot_date, slot_id, search, interviewer_id (лише слоти цієї людини),
+     *                       not_reviewed_by (user_id — без оцінки адміністрації від цієї людини),
+     *                       include_inactive (bool — показувати замінені/скасовані), orderby, order, limit.
+     */
+    public function query( array $filters = array() ): array {
+        global $wpdb;
+        $b     = UCU_Collegium_Activator::bookings_table();
+        $s     = UCU_Collegium_Activator::slots_table();
+        $e     = UCU_Collegium_Activator::evaluations_table();
+        $where = array( '1=1' );
+        $args  = array();
+
+        if ( ! empty( $filters['status'] ) ) {
+            $where[] = 'b.status = %s';
+            $args[]  = $filters['status'];
+        } elseif ( empty( $filters['include_inactive'] ) ) {
+            $where[] = "b.status NOT IN ('replaced','cancelled')";
+        }
+        if ( ! empty( $filters['slot_date'] ) ) {
+            $where[] = 's.slot_date = %s';
+            $args[]  = $filters['slot_date'];
+        }
+        if ( ! empty( $filters['slot_id'] ) ) {
+            $where[] = 'b.slot_id = %d';
+            $args[]  = (int) $filters['slot_id'];
+        }
+        if ( ! empty( $filters['search'] ) ) {
+            $like    = '%' . $wpdb->esc_like( $filters['search'] ) . '%';
+            $where[] = "(b.email LIKE %s OR b.phone LIKE %s OR CONCAT_WS(' ', b.last_name, b.first_name, b.middle_name) LIKE %s OR b.id = %d)";
+            array_push( $args, $like, $like, $like, (int) $filters['search'] );
+        }
+        if ( ! empty( $filters['interviewer_id'] ) ) {
+            $where[] = '(s.curator_user_id = %d OR s.student_curator_user_id = %d)';
+            $args[]  = (int) $filters['interviewer_id'];
+            $args[]  = (int) $filters['interviewer_id'];
+        }
+        if ( ! empty( $filters['not_reviewed_by'] ) ) {
+            $where[] = "NOT EXISTS (SELECT 1 FROM $e e WHERE e.booking_id = b.id AND e.eval_type = 'admin' AND e.user_id = %d)";
+            $args[]  = (int) $filters['not_reviewed_by'];
+        }
+
+        $orderby_map = array(
+            'created_at' => 'b.created_at',
+            'slot'       => 's.slot_date %1$s, s.start_time',
+            'name'       => 'b.last_name %1$s, b.first_name',
+            'total'      => 'b.total_score',
+            'auto'       => 'b.auto_score',
+            'admin'      => 'b.manual_score',
+            'id'         => 'b.id',
+        );
+        $order   = ( isset( $filters['order'] ) && 'asc' === strtolower( (string) $filters['order'] ) ) ? 'ASC' : 'DESC';
+        $orderby = $orderby_map[ $filters['orderby'] ?? 'created_at' ] ?? $orderby_map['created_at'];
+        $orderby = sprintf( $orderby, $order ) . ' ' . $order;
+        $limit   = max( 1, min( 5000, (int) ( $filters['limit'] ?? 1000 ) ) );
+
+        $sql = "SELECT b.*, s.slot_date, s.start_time, s.end_time, s.curator_user_id, s.student_curator_user_id FROM $b b LEFT JOIN $s s ON b.slot_id = s.id WHERE " . implode( ' AND ', $where ) . " ORDER BY $orderby LIMIT $limit";
+        return $args ? $wpdb->get_results( $wpdb->prepare( $sql, $args ), ARRAY_A ) : $wpdb->get_results( $sql, ARRAY_A );
+    }
+
+    public static function status_labels(): array {
+        return array(
+            'pending_calendar'        => 'Створюється подія',
+            'pending_calendar_update' => 'Потрібне оновлення календаря',
+            'calendar_created'        => 'Подію створено',
+            'email_sent'              => 'Підтверджено (лист надіслано)',
+            'failed_calendar'         => 'Помилка календаря',
+            'failed_email'            => 'Помилка листа',
+            'blocked_by_answer'       => 'Заблоковано відповідями',
+            'replaced'                => 'Замінено новішою анкетою',
+            'cancelled'               => 'Скасовано',
+        );
+    }
+
+    public static function status_label( string $status ): string {
+        $labels = self::status_labels();
+        return $labels[ $status ] ?? $status;
+    }
+
+    private function handle_photo_upload( array $files, array $form_data = array() ) {
         $attachment_fields = array_filter(
             UCU_Collegium_Form_Fields::get_fields(),
             static function ( $field ) {
@@ -265,7 +410,15 @@ class UCU_Collegium_Booking_Service {
         require_once ABSPATH . 'wp-admin/includes/file.php';
         require_once ABSPATH . 'wp-admin/includes/media.php';
         require_once ABSPATH . 'wp-admin/includes/image.php';
-        $attachment_id = media_handle_upload( $upload_key, 0 );
+
+        // Файл називаємо за ПІБ (латиницею + випадковий суфікс, щоб URL не можна було вгадати)
+        // і кладемо в окрему папку uploads/ucu-collegium/<рік>/ — так фото легко знайти й почистити.
+        if ( isset( $_FILES[ $upload_key ]['name'] ) ) {
+            $_FILES[ $upload_key ]['name'] = UCU_Collegium_Photo_Export::upload_file_name( $form_data, (string) $_FILES[ $upload_key ]['name'] );
+        }
+        add_filter( 'upload_dir', array( 'UCU_Collegium_Photo_Export', 'upload_dir' ) );
+        $attachment_id = media_handle_upload( $upload_key, 0, array( 'post_title' => UCU_Collegium_Photo_Export::person_name( $form_data ) ) );
+        remove_filter( 'upload_dir', array( 'UCU_Collegium_Photo_Export', 'upload_dir' ) );
         return is_wp_error( $attachment_id ) ? $attachment_id : (int) $attachment_id;
     }
 

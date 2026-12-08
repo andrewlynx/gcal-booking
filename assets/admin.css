@@ -29,3 +29,42 @@
         grid-template-columns: 1fr;
     }
 }
+
+/* ---- v2.0 ---- */
+.ucu-admin .ucu-muted { color: #646970; }
+.ucu-admin .ucu-small { font-size: 12px; }
+.ucu-admin .ucu-ok { color: #00733b; font-weight: 600; }
+.ucu-admin .ucu-warn { color: #b26200; font-weight: 600; }
+.ucu-admin .ucu-danger, .ucu-admin .button.ucu-danger { color: #b32d2e; }
+.ucu-admin .ucu-row-muted td, .ucu-admin .ucu-row-muted th { opacity: .55; }
+.ucu-admin .ucu-inline-form { display: inline-block; margin: 0 8px 8px 0; }
+.ucu-admin .ucu-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ucu-admin .ucu-actions-row .ucu-inline-form { margin: 0; }
+.ucu-admin .ucu-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.ucu-admin .ucu-filters input[type="search"] { min-width: 240px; }
+.ucu-admin .ucu-nav { display: flex; gap: 8px; align-items: center; }
+.ucu-admin .ucu-admin-grid { max-width: 1280px; }
+.ucu-admin .ucu-admin-panel { margin-bottom: 16px; }
+.ucu-admin .ucu-admin-panel h2 { margin-top: 0; }
+.ucu-admin .ucu-score-table th { text-align: left; padding: 4px 16px 4px 0; font-weight: 500; }
+.ucu-admin .ucu-score-table .ucu-total th, .ucu-admin .ucu-score-table .ucu-total td { font-weight: 700; border-top: 1px solid #c3c4c7; padding-top: 8px; }
+.ucu-admin .ucu-eval-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.ucu-admin .ucu-eval-form { background: #f6f7f7; border: 1px solid #dcdcde; padding: 12px 16px; }
+.ucu-admin .ucu-eval-form h3 { margin-top: 0; }
+.ucu-admin .ucu-answers th { width: 40%; }
+.ucu-admin .ucu-comments { min-width: 260px; font-size: 12px; }
+.ucu-admin .ucu-status { display: inline-block; padding: 2px 6px; border-radius: 3px; background: #f0f0f1; font-size: 12px; }
+.ucu-admin .ucu-status--email_sent, .ucu-admin .ucu-status--calendar_created { background: #edfaef; color: #00733b; }
+.ucu-admin .ucu-status--failed_calendar, .ucu-admin .ucu-status--failed_email { background: #fcf0f1; color: #b32d2e; }
+.ucu-admin .ucu-status--blocked_by_answer, .ucu-admin .ucu-status--cancelled, .ucu-admin .ucu-status--replaced { background: #f0f0f1; color: #646970; }
+.ucu-admin .ucu-bulk-bar { position: sticky; top: 32px; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #fff; border: 1px solid #c3c4c7; padding: 10px 12px; margin: 12px 0 6px; }
+.ucu-admin .ucu-slots-table .ucu-day-row th, .ucu-admin .ucu-slots-table .ucu-day-row td { background: #f0f6fc; font-weight: 600; }
+.ucu-admin .ucu-generator summary { cursor: pointer; }
+.ucu-admin .ucu-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin: 12px 0; }
+.ucu-admin .ucu-form-grid label { display: flex; flex-direction: column; gap: 4px; }
+.ucu-admin .ucu-weekdays { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; }
+.ucu-admin .ucu-weekdays label { flex-direction: row; }
+.ucu-admin .ucu-radio-list label { display: block; margin-bottom: 10px; }
+.ucu-admin .ucu-student-line { margin: 2px 0; }
+.ucu-admin .ucu-day table th { font-weight: 600; }
+.ucu-admin .ucu-day table { table-layout: fixed; }
