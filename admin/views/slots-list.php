@@ -121,7 +121,7 @@ $assign_extra = array( 'keep' => '— не змінювати —', 'clear' => '
                 <?php foreach ( $day_slots as $slot ) : ?>
                     <?php $students = $by_slot[ (int) $slot['id'] ] ?? array(); ?>
                     <tr class="<?php echo 'inactive' === $slot['status'] ? 'ucu-row-muted' : ''; ?>">
-                        <th class="check-column"><input type="checkbox" name="slot_ids[]" value="<?php echo (int) $slot['id']; ?>" data-ucu-day="<?php echo esc_attr( $date ); ?>"></th>
+                        <th class="check-column"><input type="checkbox" name="slot_ids[]" value="<?php echo (int) $slot['id']; ?>" data-ucu-day="<?php echo esc_attr( $date ); ?>" data-ucu-booked="<?php echo (int) count( $students ); ?>"></th>
                         <td><strong><?php echo esc_html( substr( $slot['start_time'], 0, 5 ) . '–' . substr( $slot['end_time'], 0, 5 ) ); ?></strong></td>
                         <td><?php echo (int) $slot['booked_count']; ?>/<?php echo (int) $slot['capacity']; ?><?php $holds = $service->get_active_holds_count( (int) $slot['id'] ); echo $holds ? ' <span class="ucu-muted" title="Тимчасово зарезервовано, поки вступник заповнює форму">(+' . (int) $holds . ')</span>' : ''; ?></td>
                         <td class="ucu-small">
@@ -137,9 +137,12 @@ $assign_extra = array( 'keep' => '— не змінювати —', 'clear' => '
                         <td><?php echo esc_html( array( 'active' => 'активний', 'inactive' => 'неактивний', 'full' => 'заповнений' )[ $slot['status'] ] ?? $slot['status'] ); ?></td>
                         <td class="ucu-small">
                             <a href="<?php echo esc_url( admin_url( 'admin.php?page=ucu-collegium-booking-slots&action=edit&slot_id=' . (int) $slot['id'] ) ); ?>">Редагувати</a>
-                            <?php if ( ! $students ) : ?>
-                                | <a class="ucu-danger" data-ucu-confirm="Видалити слот?" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=ucu_collegium_slot_delete&slot_id=' . (int) $slot['id'] ), 'ucu_collegium_slot_delete' ) ); ?>">Видалити</a>
-                            <?php endif; ?>
+                            <?php
+                            $confirm = $students
+                                ? sprintf( 'На цей слот записано студентів: %d. Їхні заявки буде СКАСОВАНО, події видалено з календаря, учасники отримають скасування. Видалити слот?', count( $students ) )
+                                : 'Видалити слот?';
+                            ?>
+                            | <a class="ucu-danger" data-ucu-confirm="<?php echo esc_attr( $confirm ); ?>" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=ucu_collegium_slot_delete&slot_id=' . (int) $slot['id'] ), 'ucu_collegium_slot_delete' ) ); ?>">Видалити</a>
                         </td>
                     </tr>
                 <?php endforeach; ?>

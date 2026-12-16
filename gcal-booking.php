@@ -2,7 +2,7 @@
 /**
  * Plugin Name: UCU Collegium Booking
  * Description: Анкета вступника Колегіуму з бронюванням співбесіди, Google Calendar/Meet/Sheets та адмінкою заявок.
- * Version: 2.0.1
+ * Version: 2.0.4
  * Author: UCU
  * Text Domain: ucu-collegium-booking
  */

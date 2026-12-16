@@ -70,9 +70,47 @@ class UCU_Collegium_Slot_Service {
         return $ok;
     }
 
-    public function delete_slot( int $slot_id ): bool {
+    /**
+     * Видаляє слот. Якщо на нього записані студенти — їхні заявки скасовуються (подія в календарі видаляється,
+     * Google надсилає учасникам скасування), а потім слот прибирається.
+     *
+     * @return int Скільки заявок скасовано.
+     */
+    public function delete_slot( int $slot_id ): int {
         global $wpdb;
-        return false !== $wpdb->update( UCU_Collegium_Activator::slots_table(), array( 'status' => 'deleted', 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $slot_id ) );
+        $cancelled = 0;
+        $booking_service = new UCU_Collegium_Booking_Service();
+        foreach ( $this->get_slot_bookings( $slot_id ) as $booking ) {
+            $booking_service->cancel( (int) $booking['id'] );
+            ++$cancelled;
+        }
+        $wpdb->delete( UCU_Collegium_Activator::holds_table(), array( 'slot_id' => $slot_id ) );
+        $wpdb->update( UCU_Collegium_Activator::slots_table(), array( 'status' => 'deleted', 'booked_count' => 0, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $slot_id ) );
+        return $cancelled;
+    }
+
+    /**
+     * Перераховує зайняті місця з реальних заявок (а не з лічильника), щоб слот не лишався «заповненим»
+     * після збоїв, ручних правок у БД чи даних з версії 1.0.
+     *
+     * @param int[] $slot_ids Порожній масив — усі не видалені слоти.
+     */
+    public function recount( array $slot_ids = array() ): void {
+        global $wpdb;
+        $slots    = UCU_Collegium_Activator::slots_table();
+        $bookings = UCU_Collegium_Activator::bookings_table();
+        $ids      = array_filter( array_map( 'intval', $slot_ids ) );
+        $where    = $ids ? 's.id IN (' . implode( ',', $ids ) . ')' : "s.status != 'deleted'";
+        $wpdb->query(
+            "UPDATE $slots s
+             LEFT JOIN (SELECT slot_id, COUNT(*) AS cnt FROM $bookings WHERE slot_id IS NOT NULL AND status NOT IN ('cancelled','replaced','blocked_by_answer') GROUP BY slot_id) b ON b.slot_id = s.id
+             SET s.booked_count = COALESCE(b.cnt, 0),
+                 s.status = CASE
+                     WHEN s.status IN ('inactive','deleted') THEN s.status
+                     WHEN COALESCE(b.cnt, 0) >= s.capacity THEN 'full'
+                     ELSE 'active' END
+             WHERE $where"
+        );
     }
 
     public function get_slot( int $slot_id ): ?array {
@@ -329,5 +367,10 @@ class UCU_Collegium_Slot_Service {
     public function decrement_booked_count( int $slot_id ): void {
         global $wpdb;
         $wpdb->query( $wpdb->prepare( 'UPDATE ' . UCU_Collegium_Activator::slots_table() . " SET booked_count = IF(booked_count > 0, booked_count - 1, 0), status = IF(status = 'full', 'active', status), updated_at = %s WHERE id = %d", current_time( 'mysql' ), $slot_id ) );
+    }
+
+    /** Звільнити місце після скасування / переносу: перераховуємо з реальних заявок. */
+    public function release_place( int $slot_id ): void {
+        $this->recount( array( $slot_id ) );
     }
 }

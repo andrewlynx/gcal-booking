@@ -25,6 +25,7 @@ class UCU_Collegium_Admin_Slots {
             'user_id'    => absint( $_GET['person'] ?? 0 ),
             'upcoming'   => ! isset( $_GET['date_from'] ) && empty( $_GET['show_past'] ),
         );
+        $service->recount(); // Самовідновлення лічильників «Місць» перед показом.
         $slots = $service->query_slots( $filters );
         include UCU_COLLEGIUM_BOOKING_PATH . 'admin/views/slots-list.php';
     }
@@ -58,14 +59,9 @@ class UCU_Collegium_Admin_Slots {
 
     public static function delete(): void {
         self::guard( 'ucu_collegium_slot_delete' );
-        $slot_id = absint( $_GET['slot_id'] ?? 0 );
-        $service = new UCU_Collegium_Slot_Service();
-        if ( $service->has_bookings( $slot_id ) ) {
-            UCU_Collegium_Notices::add( 'error', 'На слот уже записані студенти — спершу перенесіть або скасуйте їхні заявки.' );
-        } else {
-            $service->delete_slot( $slot_id );
-            UCU_Collegium_Notices::add( 'success', 'Слот видалено.' );
-        }
+        $slot_id   = absint( $_REQUEST['slot_id'] ?? 0 );
+        $cancelled = ( new UCU_Collegium_Slot_Service() )->delete_slot( $slot_id );
+        UCU_Collegium_Notices::add( 'success', $cancelled ? sprintf( 'Слот видалено. Скасовано заявок: %d (події в календарі видалено, учасники отримали скасування від Google).', $cancelled ) : 'Слот видалено.' );
         wp_safe_redirect( admin_url( 'admin.php?page=ucu-collegium-booking-slots' ) );
         exit;
     }
@@ -108,17 +104,11 @@ class UCU_Collegium_Admin_Slots {
             }
             UCU_Collegium_Notices::add( 'success', 'Статус змінено для слотів: ' . count( $slot_ids ) . '.' );
         } elseif ( 'delete' === $bulk ) {
-            $deleted = 0;
-            $kept    = 0;
+            $cancelled = 0;
             foreach ( $slot_ids as $slot_id ) {
-                if ( $service->has_bookings( $slot_id ) ) {
-                    ++$kept;
-                    continue;
-                }
-                $service->delete_slot( $slot_id );
-                ++$deleted;
+                $cancelled += $service->delete_slot( $slot_id );
             }
-            UCU_Collegium_Notices::add( $kept ? 'warning' : 'success', sprintf( 'Видалено слотів: %d.%s', $deleted, $kept ? sprintf( ' Не видалено %d — на них уже записані студенти.', $kept ) : '' ) );
+            UCU_Collegium_Notices::add( 'success', sprintf( 'Видалено слотів: %d.%s', count( $slot_ids ), $cancelled ? sprintf( ' Скасовано заявок: %d.', $cancelled ) : '' ) );
         }
 
         wp_safe_redirect( $redirect );

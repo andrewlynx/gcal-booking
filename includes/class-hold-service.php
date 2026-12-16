@@ -13,7 +13,9 @@ class UCU_Collegium_Hold_Service {
             $existing = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . UCU_Collegium_Activator::holds_table() . ' WHERE slot_id = %d AND session_token = %s', $slot_id, $session_token ) );
             $data = array(
                 'email'      => $email ? sanitize_email( $email ) : null,
-                'expires_at' => gmdate( 'Y-m-d H:i:s', current_time( 'timestamp', true ) + 5 * MINUTE_IN_SECONDS ),
+                // Час у тому ж поясі, що й current_time( 'mysql' ), з яким його порівнюють (раніше писався UTC,
+                // і в Києві резерв «протухав» одразу після створення).
+                'expires_at' => wp_date( 'Y-m-d H:i:s', time() + 5 * MINUTE_IN_SECONDS ),
             );
             if ( $existing ) {
                 return false !== $wpdb->update( UCU_Collegium_Activator::holds_table(), $data, array( 'id' => $existing ) );

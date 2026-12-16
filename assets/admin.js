@@ -62,8 +62,14 @@
                 window.alert('Позначте галочками хоча б один слот.');
                 return;
             }
-            if (actionSelect && actionSelect.value === 'delete' && !window.confirm('Видалити вибрані слоти (' + selected + ')?')) {
-                event.preventDefault();
+            if (actionSelect && actionSelect.value === 'delete') {
+                var booked = 0;
+                boxes().forEach(function (box) { if (box.checked) { booked += parseInt(box.getAttribute('data-ucu-booked') || '0', 10); } });
+                var text = 'Видалити вибрані слоти (' + selected + ')?';
+                if (booked) {
+                    text = 'На вибраних слотах записано студентів: ' + booked + '. Їхні заявки буде СКАСОВАНО, події видалено з календаря, учасники отримають скасування.\n\nВидалити слоти (' + selected + ')?';
+                }
+                if (!window.confirm(text)) { event.preventDefault(); }
             }
         });
         updateCount();

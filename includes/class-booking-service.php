@@ -168,6 +168,7 @@ class UCU_Collegium_Booking_Service {
             $slot_service->decrement_booked_count( $new_slot_id );
             return false;
         }
+        $slot_service->recount( array_filter( array( (int) $booking['slot_id'], $new_slot_id ) ) );
 
         // Переносимо подію в календарі (новий час і нові відповідальні отримають оновлення від Google).
         $sync = ( new UCU_Collegium_Google_Calendar_Service() )->sync_event_for_booking( $booking_id );
@@ -185,15 +186,15 @@ class UCU_Collegium_Booking_Service {
         if ( ! $booking ) {
             return false;
         }
-        if ( ! empty( $booking['slot_id'] ) && ! in_array( $booking['status'], array( 'cancelled', 'replaced', 'blocked_by_answer' ), true ) ) {
-            ( new UCU_Collegium_Slot_Service() )->decrement_booked_count( (int) $booking['slot_id'] );
-        }
         $error = '';
         if ( ! empty( $booking['calendar_event_id'] ) && UCU_Collegium_Settings::is_on( 'delete_event_on_cancel' ) ) {
             $deleted = ( new UCU_Collegium_Google_Calendar_Service() )->delete_event_for_booking( $booking_id );
             $error   = ! empty( $deleted['error'] ) ? 'Подію в календарі не видалено: ' . $deleted['error'] : '';
         }
         $ok = false !== $wpdb->update( UCU_Collegium_Activator::bookings_table(), array( 'status' => 'cancelled', 'is_current' => 0, 'error_message' => $error, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $booking_id ) );
+        if ( ! empty( $booking['slot_id'] ) ) {
+            ( new UCU_Collegium_Slot_Service() )->release_place( (int) $booking['slot_id'] );
+        }
         ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( $booking_id );
         return $ok;
     }
@@ -294,6 +295,10 @@ class UCU_Collegium_Booking_Service {
             array( 'email' => sanitize_email( $email ), 'is_current' => 1 )
         );
 
+        $slot_ids = array_filter( array_map( 'intval', wp_list_pluck( $previous, 'slot_id' ) ) );
+        if ( $slot_ids ) {
+            $slot_service->recount( $slot_ids );
+        }
         foreach ( $previous as $booking ) {
             ( new UCU_Collegium_Google_Sheets_Service() )->sync_booking( (int) $booking['id'] );
         }

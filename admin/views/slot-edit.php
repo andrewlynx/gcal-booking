@@ -50,4 +50,9 @@ $students = ! empty( $slot['id'] ) ? $service->get_slot_bookings( (int) $slot['i
         </table>
         <?php submit_button( 'Зберегти' ); ?>
     </form>
+    <?php if ( ! empty( $slot['id'] ) ) : ?>
+        <p>
+            <a class="button ucu-danger" data-ucu-confirm="<?php echo esc_attr( $students ? sprintf( 'На цей слот записано студентів: %d. Їхні заявки буде СКАСОВАНО, події видалено з календаря. Видалити слот?', count( $students ) ) : 'Видалити слот?' ); ?>" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=ucu_collegium_slot_delete&slot_id=' . (int) $slot['id'] ), 'ucu_collegium_slot_delete' ) ); ?>">Видалити слот</a>
+        </p>
+    <?php endif; ?>
 </div>
